@@ -889,7 +889,7 @@ tbody tr:hover td.cc-td{background:transparent}
       <div style="font-size:12px;color:var(--tmu)" id="imp-fname">คลิกเพื่อเลือกไฟล์ .xlsx / .xls / .csv / .json</div>
     </div>
     <input type="file" id="imp-file" accept=".xlsx,.xls,.csv,.json" style="display:none" onchange="impLoadFile(event)">
-    <div style="font-size:11px;color:var(--tmu);margin-top:10px;line-height:1.6"><i class="ti ti-bolt" style="color:#C07A10"></i> รองรับ <b>.xlsx / .csv</b> (จับคู่คอลัมน์อัตโนมัติทุก Sheet — กติกาเดียวกับ reconcile.ps1) และ <b>.json</b> (ไฟล์ที่ reconcile มาแล้ว / ไฟล์สำรอง) · <b>แสดงตัวอย่างก่อน — ยังไม่บันทึกจนกว่าจะกด ยืนยันนำเข้า</b> · กันข้อมูลซ้ำ (จับคู่ CIV ก่อน แล้วจึง Order)</div>
+    <div style="font-size:11px;color:var(--tmu);margin-top:10px;line-height:1.6"><i class="ti ti-bolt" style="color:#C07A10"></i> รองรับ <b>.xlsx / .csv</b> (จับคู่คอลัมน์อัตโนมัติทุก Sheet — กติกาเดียวกับ reconcile.ps1) และ <b>.json</b> (ไฟล์ที่ reconcile มาแล้ว / ไฟล์สำรอง) · <b>แสดงตัวอย่างก่อน — ยังไม่บันทึกจนกว่าจะกด ยืนยันนำเข้า</b> · กันข้อมูลซ้ำ (จับคู่ CIV ก่อน แล้วจึง Order) · เคสใหม่เป็นของวันที่นำเข้า · แถวที่มีเลข CC ปิดงานทันที</div>
     <div id="imp-result" style="margin-top:12px"></div>
   </div>
 </div>
@@ -994,6 +994,8 @@ const badgeStyle = k => { const m=statusMeta(k); return `background:${m.color}1E
 // migration: old 3-status -> new
 const MIGRATE = {'รอพิจารณา':'รอทดสอบ','รอทำรับคืน':'รอทำรับคืน (CN)','ส่งสต็อกแล้ว':'ปิดงาน'};
 const DEFAULT_IMPORT_STATUS = 'ได้รับสินค้าแล้ว';
+// มีเลข CC แล้ว = ปิดเคสแล้ว ตามงานจริงของคลัง
+const hasCcNo = v => String(v||'').trim() !== '';
 
 // ═══════════════════════════════════════
 //  DATA (seed uses OLD statuses — auto-migrated on load)
@@ -3277,6 +3279,10 @@ async function saveCase(){
   if(f.testResult && b0 && f.status===b0.status && ['ได้รับสินค้าแล้ว','รอทดสอบ','กำลังทดสอบ'].includes(f.status)){
     f.status = 'ทดสอบเสร็จ'; autoNote = ' · เปลี่ยนสถานะเป็น "ทดสอบเสร็จ" อัตโนมัติ';
   }
+  // มีเลข CC แล้วถือว่าปิดเคส — ปิดให้อัตโนมัติถ้าผู้ใช้ยังไม่ได้ตั้งเป็นปิดงาน
+  if(hasCcNo(f.ccNo) && f.status !== 'ปิดงาน'){
+    f.status = 'ปิดงาน'; autoNote += ' · มีเลข CC จึงปิดงาน';
+  }
   // ทดสอบเสร็จต้องมีผลทดสอบ (ยกเว้นเคสเก่าที่อยู่ ทดสอบเสร็จ โดยไม่มีผลมาก่อน และไม่ได้แตะสถานะ/ผล — ไม่บล็อกการแก้ช่องอื่น)
   if(f.status==='ทดสอบเสร็จ' && !f.testResult && !(b0 && b0.status==='ทดสอบเสร็จ' && !b0.testResult)){
     uiAlert('เลือกผลทดสอบก่อน'); revealTestResult(); return;
@@ -4230,6 +4236,12 @@ function mergeFields(ex,inc){
   // วันที่ปิดงานเติมเฉพาะเคสที่ปิดงานแล้ว (เหมือน reconcile.ps1)
   if(!('stockDate' in f)&&!ex.stockDate&&inc.stockDate&&(f.status||ex.status)==='ปิดงาน') f.stockDate=inc.stockDate;
   if((!ex.condition||ex.condition==='อื่นๆ')&&inc.condition&&inc.condition!=='อื่นๆ'){ f.condition=inc.condition; if(WRONG_CONDS.includes(inc.condition)&&!ex.wrongItem) f.wrongItem=true; }
+  // เคสที่มีเลข CC แล้วต้องเป็นปิดงาน แม้สถานะในไฟล์หรือในระบบยังเปิดอยู่
+  const cc = f.ccNo || ex.ccNo || inc.ccNo;
+  if(hasCcNo(cc) && (f.status || ex.status) !== 'ปิดงาน'){
+    f.status = 'ปิดงาน';
+    if(!ex.stockDate && !f.stockDate) f.stockDate = inc.stockDate || localISO();
+  }
   return f;
 }
 // B5-3(5) จัดเรกคอร์ดขาเข้าหนึ่งรายการ: (a) ตรงกับรายการใหม่ในรอบนี้ → รวมในที่ (sheet หลังเลื่อนสถานะได้)
@@ -4309,6 +4321,15 @@ async function importJSON(arr,fileName){
     if(i%500===0){ res.innerHTML=`<div style="font-size:12px;color:var(--tmu)"><i class="ti ti-loader-2"></i> กำลังตรวจสอบ ${i}/${arr.length} รายการ</div>`; await yield_(); }
     if(!ok(i)){ cnt.invalid++; continue; }
     const r=arr[i], rec=recs[i];
+    // ไฟล์สำรองคงวันที่และสถานะตามไฟล์ · JSON งานประจำวันใช้วันที่นำเข้า และปิดงานเมื่อมีเลข CC
+    if(!isBackup){
+      const importDay=localISO();
+      if(rec.receivedDate && rec.receivedDate!==importDay) rec.remark=[rec.remark,'วันที่ในไฟล์: '+rec.receivedDate].filter(Boolean).join(' | ');
+      rec.receivedDate=importDay;
+      rec.createdAt=new Date().toISOString();
+      rec.updatedAt=rec.createdAt;
+      if(hasCcNo(rec.ccNo)){ rec.status='ปิดงาน'; rec.stockDate=importDay; }
+    }
     if(idOk(r)&&st.restoreIds.has(r.id)){
       if(restored.has(r.id)){ cnt.skip++; continue; }
       restored.add(r.id);
@@ -4444,6 +4465,10 @@ async function autoImport(wb,fileName){
       // (ไม่เข้าเงื่อนไข = คงไว้ แสดงในแท็บ วันที่ผิดปกติ) — กติกาเดียวกับ reconcile.ps1
       let rdNote='';
       if(rd&&sd&&sd<rd){ const sw=swapDM(rd); if(sw&&sw<=sd){ rdNote='วันที่เดิม: '+rd; rd=sw; cnt.dm++; } }
+      // เคสที่นำเข้าเป็นของวันที่นำเข้าไฟล์ ไม่ใช้วันที่ในไฟล์เป็นวันที่รับ
+      const fileDate=rd, importDay=localISO();
+      rd=importDay;
+      if(fileDate && fileDate!==importDay) rdNote=[rdNote,'วันที่ในไฟล์: '+fileDate].filter(Boolean).join(' | ');
       // ข้อความในช่อง แจ้งอีฟ ที่มีมากกว่าวันที่ (ใครส่งให้ใคร เวลา) เก็บไว้ใน remark — ไม่มีช่องอื่นเก็บ
       const sdNote=/[^\d\s\/\-.:]/.test(sdRaw)?'แจ้งอีฟ: '+sdRaw:'';
       // เลขเอกสารจากเซลล์ใดก็ได้ในแถว
@@ -4464,10 +4489,12 @@ async function autoImport(wb,fileName){
       // หมายเหตุว่าส่งสินค้าคืนลูกค้าแล้ว = อย่างน้อยสถานะ ส่งคืนลูกค้า
       let rowStatus=status;
       if(disputeText&&/ส่งสินค้าคืนลูกค้า|ส่งคืนลูกค้า/.test(disputeText)&&stageIndex(rowStatus)<stageIndex('ส่งคืนลูกค้า')) rowStatus='ส่งคืนลูกค้า';
+      // มีเลข CC แล้ว = ปิดเคสแล้ว
+      if(hasCcNo(cc)){ rowStatus='ปิดงาน'; sd=importDay; }
       const claimDate=get(row,'claimDate'), rm=get(row,'remark');
       const remark=[condRaw&&condRaw!==cond?'สภาพเดิม: '+condRaw:'',reasonRaw&&reasonRaw!==reason?'เหตุผลเดิม: '+reasonRaw:'',rm,disputeText&&!isDispute?disputeText:'',claimDate?'วันที่เคลม: '+claimDate:'',sdNote,rdNote,invNote].filter(Boolean).join(' | ');
       if(fixed) cnt.fixed++;
-      const item={id:'',createdAt:rd?new Date(rd+'T10:00:00').toISOString():now,updatedAt:now,
+      const item={id:'',createdAt:now,updatedAt:now,
         receivedDate:rd,invoiceNo:inv,paNo:pa,orderNo:ord,platform,sku,serial:get(row,'serial'),qty:get(row,'qty'),
         condition:cond,carrier:extractCarrier(trackRaw),tracking:trk,ccNo:cc,reason,remark,
         cnNo:cn,roNo:ro,returnCarrier:retCarrier,returnTracking:'',claimNo:'',claimResult,boxNo:box,handoverNote:handover,

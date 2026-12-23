@@ -284,6 +284,12 @@ foreach($ws in $wb.Worksheets){
     # a note saying the item was already sent back to the customer means the case is at least 'ส่งคืนลูกค้า'
     $rowStatus=$status
     if($disputeText -and ($disputeText -match 'ส่งสินค้าคืนลูกค้า|ส่งคืนลูกค้า') -and (Stage-Rank $rowStatus) -lt (Stage-Rank 'ส่งคืนลูกค้า')){ $rowStatus='ส่งคืนลูกค้า' }
+    # a CC number means the case is already closed
+    if($cc){ $rowStatus='ปิดงาน'; $sd=$TODAYS }
+    # imported cases belong to the import day; the file date is kept in remark
+    $fileDate=$rd
+    $rd=$TODAYS
+    if($fileDate -and $fileDate -ne $TODAYS){ $rdNote = (@($rdNote, ('วันที่ในไฟล์: '+$fileDate)) | Where-Object { $_ }) -join ' | ' }
     $claimDate=Cell $vals $r $map 'claimDate'
     # keep original legacy text so nothing is lost (same order as the app)
     $notes=@()
@@ -296,7 +302,6 @@ foreach($ws in $wb.Worksheets){
     if($rdNote){ $notes += $rdNote }
     if($invNote){ $notes += $invNote }
     $created=(Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ',$CULT)
-    if($rd){ $created=([DateTime]::ParseExact($rd,'yyyy-MM-dd',$CULT)).AddHours(10).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ',$CULT) }
     if($fixed){ $repaired++; $fixedHere++ }
 
     # dedupe: same CIV, or (no CIV match) same order number
